@@ -1,28 +1,44 @@
 # API Explorer JW
 
-Uma API robusta e navegador visual para explorar os conteúdos midiáticos (vídeos, áudios, etc.) do jw.org através da API pública do JW Mediator.
+API assíncrona em FastAPI e navegador visual para explorar os conteúdos midiáticos (vídeos, áudios e legendas) do jw.org através da API pública do JW Mediator.
 
 ## 🚀 Funcionalidades
 
-- **API de Backend (FastAPI):** Extrai, mescla e formata dados brutos da API oficial em uma estrutura JSON fácil de consumir.
-- **Navegador Visual (Front-end Integrado):** Uma interface em HTML/JS servida pelo próprio FastAPI, permitindo a navegação visual pelas pastas, subpastas, reprodução, detalhes de arquivos e download de mídias de diferentes qualidades e formatos.
-- **Crawler/Scanner Profundo:** O script `mapear_arvore.py` vasculha a árvore inteira de diretórios da API do site para mapear os endpoints e chaves.
-- **Tratamento Inteligente de Mídias:** Seleciona automaticamente as melhores imagens (thumbnail fallback), calcula tempo de reprodução e mescla categorias de destaque.
-- **Pronto para Deploy:** Configurado para deploy direto e rápido na Vercel (`vercel.json`).
+- **API Assíncrona (FastAPI + HTTPX):** Consulta o JW Mediator de forma não bloqueante com *connection pooling*, resolução paralela de imagens de fallback e mesclagem automática das categorias de destaque (`MergedFeatured`).
+- **Descoberta Dinâmica de Idiomas:** Endpoint `/api/idiomas` que consulta em tempo real a lista oficial de idiomas suportados pelo JW Mediator.
+- **Cache em Memória & CDN:** Cache LRU com TTL de 5 minutos (`TTLCache`) e cabeçalhos `Cache-Control` prontos para cache de borda na Vercel.
+- **Contrato Tipado & Validação:** Schemas Pydantic para todas as respostas no Swagger (`/docs`) e ReDoc (`/redoc`), além de validação de parâmetros contra *path traversal*.
+- **Navegador Visual (`/navegador`):** Interface web separada em `static/navegador.html` com seletor de idioma, filtro local, histórico de navegação e links diretos para download e legendas (`.vtt`).
+- **Crawler/Scanner Profundo:** Script `mapear_arvore.py` para mapear toda a hierarquia de categorias e chaves da API.
 
 ## 🛠️ Tecnologias Utilizadas
 
-- Python 3.9+
-- FastAPI
+- Python 3.11+
+- FastAPI & Pydantic
+- HTTPX (cliente HTTP assíncrono)
 - Uvicorn
-- Requests
+- Requests (usado no script CLI `mapear_arvore.py`)
+
+## 📁 Estrutura do Projeto
+
+```text
+api-jw-medias/
+├── api_midias.py          # Aplicação FastAPI, schemas, cache e rotas
+├── static/
+│   └── navegador.html     # Interface web do navegador de mídias
+├── tests/
+│   └── test_api.py        # Testes unitários e de integração (unittest)
+├── mapear_arvore.py       # Crawler CLI da árvore de categorias
+├── requirements.txt       # Dependências do projeto
+└── vercel.json            # Configuração de deploy na Vercel
+```
 
 ## 📦 Instalação e Execução Local
 
 1. **Clone o repositório:**
    ```bash
    git clone <url-do-repositorio>
-   cd <nome-do-diretorio>
+   cd api-jw-medias
    ```
 
 2. **Instale as dependências:**
@@ -34,31 +50,116 @@ Uma API robusta e navegador visual para explorar os conteúdos midiáticos (víd
    ```bash
    python api_midias.py
    ```
-   > O servidor iniciará na porta `8001`.
+   > O servidor iniciará na porta `8001`. Você pode ajustar o nível de logs com a variável de ambiente `LOG_LEVEL` (padrão: `INFO`).
 
-4. **Acesse a API:**
-   - Documentação Interativa (Swagger): [http://localhost:8001/docs](http://localhost:8001/docs)
-   - Interface de Navegação Visual: [http://localhost:8001/navegador](http://localhost:8001/navegador)
+4. **Acesse:**
+   - Swagger UI: [http://localhost:8001/docs](http://localhost:8001/docs)
+   - ReDoc: [http://localhost:8001/redoc](http://localhost:8001/redoc)
+   - Navegador Visual: [http://localhost:8001/navegador](http://localhost:8001/navegador)
+   - Health Check: [http://localhost:8001/health](http://localhost:8001/health)
+
+## 📡 Endpoints da API
+
+| Método | Rota | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/` | Redireciona para `/navegador` |
+| `GET` | `/health` | Retorna status e versão da API |
+| `GET` | `/api/explorar` | Lista pastas e mídias de uma categoria ou da raiz |
+| `GET` | `/api/idiomas` | Lista dinamicamente os idiomas oficiais do JW Mediator |
+| `GET` | `/navegador` | Interface visual HTML/JS |
+
+### `GET /api/explorar`
+
+Parâmetros de query:
+- `pasta` *(opcional)*: Chave da categoria (ex.: `Audio`, `VODMovies`, `MergedFeatured`). Omita para listar a raiz.
+- `idioma` *(opcional, padrão `T`)*: Código do idioma no JW Mediator (ex.: `T` para Português, `E` para Inglês).
+
+Exemplo de requisição:
+```bash
+curl "http://localhost:8001/api/explorar?pasta=VODMovies&idioma=T"
+```
+
+Exemplo de resposta:
+```json
+{
+  "diretorio_atual": "Filmes",
+  "chave_atual": "VODMovies",
+  "idioma": "T",
+  "total_itens": 2,
+  "conteudo": [
+    {
+      "tipo": "pasta",
+      "nome": "Longas-metragens",
+      "chave": "VODMoviesFeature",
+      "tem_subpastas": false,
+      "imagem": "https://..."
+    },
+    {
+      "tipo": "arquivo",
+      "titulo": "Exemplo de Vídeo",
+      "descricao": "Descrição da mídia",
+      "imagem": "https://...",
+      "data_publicacao": "14/12/2026",
+      "duracao": "1:05:30",
+      "total_formatos": 2,
+      "downloads": [
+        {
+          "formato": "mp4",
+          "resolucao": 720,
+          "label": "720p",
+          "tamanho_mb": 145.2,
+          "duracao_segundos": 3930.0,
+          "url_download": "https://..."
+        }
+      ],
+      "legendas": [
+        {
+          "idioma": "T",
+          "formato": "vtt",
+          "url": "https://..."
+        }
+      ]
+    }
+  ]
+}
+```
+
+### `GET /api/idiomas`
+
+Parâmetros de query:
+- `idioma` *(opcional, padrão `T`)*: Idioma de referência usado para traduzir o campo `nome`.
+- `lingua_sinais` *(opcional)*: `true` para retornar apenas línguas de sinais, `false` para apenas idiomas falados.
+
+Exemplo de requisição:
+```bash
+curl "http://localhost:8001/api/idiomas?idioma=T&lingua_sinais=false"
+```
+
+## 🧪 Testes Automatizados
+
+Execute a suíte de testes unitários e de integração (com mocks das respostas do JW Mediator):
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## 🔍 Mapeamento da Árvore de Diretórios (Crawler)
 
-Para listar todas as categorias, subcategorias e chaves de API disponíveis no site, execute o script de varredura:
+Para listar todas as categorias, subcategorias e chaves de API disponíveis no site:
 
 ```bash
 python mapear_arvore.py
 ```
-Isso imprimirá a hierarquia no seu terminal, muito útil para achar uma chave de categoria específica para usar na API.
 
 ## ☁️ Deploy na Vercel
 
-O projeto possui um arquivo `vercel.json` configurado para rodar o FastAPI como uma Serverless Function.
+O projeto possui um arquivo `vercel.json` configurado para rodar o FastAPI como Serverless Function.
 
 1. Tenha o [Vercel CLI](https://vercel.com/cli) instalado ou conecte seu repositório GitHub ao painel da Vercel.
 2. Na raiz do projeto, execute:
    ```bash
    vercel
    ```
-3. Siga os prompts para criar e publicar a aplicação.
 
 ## 📄 Licença e Termos de Uso
 

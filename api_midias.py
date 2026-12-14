@@ -128,6 +128,21 @@ class ExplorarResponse(BaseModel):
     conteudo: list[ConteudoItem]
 
 
+class IdiomaItem(BaseModel):
+    codigo: str
+    nome: str
+    nome_nativo: str = ""
+    locale: str = ""
+    lingua_sinais: bool = False
+    rtl: bool = False
+
+
+class IdiomasResponse(BaseModel):
+    idioma_referencia: str
+    total_idiomas: int
+    idiomas: list[IdiomaItem]
+
+
 class HealthResponse(BaseModel):
     status: str
     version: str
@@ -416,6 +431,54 @@ def raiz():
 @app.get("/health", response_model=HealthResponse, summary="Verificação de saúde da API")
 def health_check():
     return HealthResponse(status="ok", version=app.version)
+
+
+@app.get(
+    "/api/idiomas",
+    response_model=IdiomasResponse,
+    summary="Lista dinâmica de idiomas oficiais do JW Mediator",
+)
+async def listar_idiomas(
+    response: Response,
+    idioma: str = Query(
+        "T",
+        pattern=SAFE_LANG_PATTERN,
+        description="Idioma de referência para os nomes exibidos (Ex: T para português, E para inglês)",
+    ),
+    lingua_sinais: bool | None = Query(
+        None,
+        description="Filtra opcionalmente por línguas de sinais (true) ou idiomas falados (false)",
+    ),
+):
+    response.headers["Cache-Control"] = "public, max-age=3600, s-maxage=7200"
+    idioma_seguro = quote(idioma, safe="")
+    url = f"{MEDIATOR_BASE_URL}/languages/{idioma_seguro}/web"
+    dados = await fazer_requisicao(url)
+
+    idiomas_formatados: list[IdiomaItem] = []
+    for item in dados.get("languages", []):
+        codigo = str(item.get("code") or "").strip()
+        if not codigo:
+            continue
+        eh_sinais = bool(item.get("isSignLanguage", False))
+        if lingua_sinais is not None and eh_sinais != lingua_sinais:
+            continue
+        idiomas_formatados.append(
+            IdiomaItem(
+                codigo=codigo,
+                nome=str(item.get("name") or codigo),
+                nome_nativo=str(item.get("vernacular") or ""),
+                locale=str(item.get("locale") or ""),
+                lingua_sinais=eh_sinais,
+                rtl=bool(item.get("isRTL", False)),
+            )
+        )
+
+    return IdiomasResponse(
+        idioma_referencia=idioma,
+        total_idiomas=len(idiomas_formatados),
+        idiomas=idiomas_formatados,
+    )
 
 
 @app.get(

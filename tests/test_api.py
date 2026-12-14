@@ -167,6 +167,45 @@ class TestEndpointsAPI(unittest.TestCase):
         self.assertEqual(item["duracao"], "2:05")
         self.assertEqual(len(item["legendas"]), 1)
 
+    @patch("api_midias.fazer_requisicao", new_callable=AsyncMock)
+    def test_listar_idiomas_dinamico_e_filtro(self, mock_req):
+        mock_req.return_value = {
+            "languages": [
+                {
+                    "code": "T",
+                    "locale": "pt",
+                    "vernacular": "Português (Brasil)",
+                    "name": "Português (Brasil)",
+                    "isSignLanguage": False,
+                    "isRTL": False,
+                },
+                {
+                    "code": "LSB",
+                    "locale": "bzs",
+                    "vernacular": "Língua de sinais brasileira",
+                    "name": "Língua Brasileira de Sinais",
+                    "isSignLanguage": True,
+                    "isRTL": False,
+                },
+            ]
+        }
+
+        resp = self.client.get("/api/idiomas", params={"idioma": "T"})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["idioma_referencia"], "T")
+        self.assertEqual(data["total_idiomas"], 2)
+        self.assertEqual(data["idiomas"][0]["codigo"], "T")
+
+        resp_sinais = self.client.get(
+            "/api/idiomas", params={"idioma": "T", "lingua_sinais": "true"}
+        )
+        self.assertEqual(resp_sinais.status_code, 200)
+        data_sinais = resp_sinais.json()
+        self.assertEqual(data_sinais["total_idiomas"], 1)
+        self.assertEqual(data_sinais["idiomas"][0]["codigo"], "LSB")
+        self.assertTrue(data_sinais["idiomas"][0]["lingua_sinais"])
+
 
 if __name__ == "__main__":
     unittest.main()
