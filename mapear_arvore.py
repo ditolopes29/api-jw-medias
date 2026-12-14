@@ -2,71 +2,65 @@ import requests
 
 # URL base oficial da API
 MEDIATOR_BASE_URL = "https://b.jw-cdn.org/apis/mediator/v1"
+REQUEST_TIMEOUT = 10
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
-def varrer_niveis(chave_pai, idioma, nivel):
-    """
-    Função recursiva que entra nas pastas e subpastas.
-    """
+
+def varrer_niveis(session: requests.Session, chave_pai: str, idioma: str, nivel: int):
+    """Função recursiva que entra nas pastas e subpastas."""
     url = f"{MEDIATOR_BASE_URL}/categories/{idioma}/{chave_pai}?detailed=0"
-    
+
     try:
-        resposta = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        
+        resposta = session.get(url, timeout=REQUEST_TIMEOUT)
         if resposta.status_code != 200:
             return
 
         dados = resposta.json()
         subcategorias = dados.get("category", {}).get("subcategories", [])
-        
+
         for sub in subcategorias:
             nome = sub.get("name", "Sem Nome")
             nova_chave = sub.get("key", "")
             tem_sub = sub.get("hasSubcategories", False)
-            
-            # Formatação visual
+
             espaco = "    " * nivel
             icone = "📂" if tem_sub else "▶️"
-            
             print(f"{espaco}{icone} {nome} -> (Chave: {nova_chave})")
-            
-            # Se a pasta tiver subpastas, entra nela
+
             if tem_sub and nova_chave:
-                varrer_niveis(nova_chave, idioma, nivel + 1)
-                
-    except Exception as e:
+                varrer_niveis(session, nova_chave, idioma, nivel + 1)
+
+    except (requests.RequestException, ValueError) as e:
         print(f"Erro ao ler a chave {chave_pai}: {e}")
 
-def mapear_raiz_absoluta(idioma="T"):
-    """
-    Inicia a varredura a partir da raiz total do idioma.
-    """
-    # Endpoint sem especificar a categoria, pega a raiz do idioma
+
+def mapear_raiz_absoluta(idioma: str = "T"):
+    """Inicia a varredura a partir da raiz total do idioma."""
     url_raiz = f"{MEDIATOR_BASE_URL}/categories/{idioma}?detailed=0"
-    
-    try:
-        resposta = requests.get(url_raiz, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        
-        if resposta.status_code != 200:
-            print("Não foi possível acessar a raiz do servidor.")
-            return
-            
-        dados = resposta.json()
-        
-        # A raiz retorna as grandes áreas do site na chave 'categories'
-        categorias_mestras = dados.get("categories", [])
-        
-        for cat in categorias_mestras:
-            nome = cat.get("name", "Sem Nome")
-            chave = cat.get("key", "")
-            
-            print(f"\n🌍 CATEGORIA MESTRA: {nome} -> (Chave: {chave})")
-            print("="*60)
-            
-            if chave:
-                varrer_niveis(chave, idioma, nivel=1)
-                
-    except Exception as e:
-        print(f"Erro fatal: {e}")
+
+    with requests.Session() as session:
+        session.headers.update(HEADERS)
+        try:
+            resposta = session.get(url_raiz, timeout=REQUEST_TIMEOUT)
+            if resposta.status_code != 200:
+                print("Não foi possível acessar a raiz do servidor.")
+                return
+
+            dados = resposta.json()
+            categorias_mestras = dados.get("categories", [])
+
+            for cat in categorias_mestras:
+                nome = cat.get("name", "Sem Nome")
+                chave = cat.get("key", "")
+
+                print(f"\n🌍 CATEGORIA MESTRA: {nome} -> (Chave: {chave})")
+                print("=" * 60)
+
+                if chave:
+                    varrer_niveis(session, chave, idioma, nivel=1)
+
+        except (requests.RequestException, ValueError) as e:
+            print(f"Erro fatal: {e}")
 
 # ==========================================
 # Execução do Crawler

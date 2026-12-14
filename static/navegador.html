@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Navegador JW API</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f6f8; margin: 0; padding: 20px; color: #333; }
+        .container { max-width: 1080px; margin: 0 auto; background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); padding: 20px; }
+        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #eee; padding-bottom: 12px; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+        .header-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .header-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        h1 { margin: 0; font-size: 22px; color: #4a90e2; }
+        button { background: #4a90e2; color: white; border: none; padding: 9px 14px; border-radius: 5px; cursor: pointer; font-size: 14px; }
+        button:hover { background: #357abd; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        .search-box, .lang-select { padding: 8px 12px; border-radius: 5px; border: 1px solid #ccc; font-size: 14px; }
+        .search-box { min-width: 220px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 15px; }
+        .card { border: 1px solid #e0e0e0; border-radius: 8px; padding: 15px; text-align: center; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; background: #fafafa; display: flex; flex-direction: column; justify-content: space-between; }
+        .card:hover { transform: translateY(-3px); box-shadow: 0 6px 12px rgba(0,0,0,0.1); }
+        .card img { max-width: 100%; height: 120px; object-fit: cover; border-radius: 5px; margin-bottom: 10px; }
+        .icon-pasta { font-size: 40px; margin-bottom: 10px; }
+        .card-title { font-size: 14px; font-weight: bold; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .meta-info { font-size: 12px; color: #777; margin-top: 8px; margin-bottom: 8px; font-weight: 500; }
+        .file-card { cursor: default; }
+        .download-links { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; }
+        .download-links a { text-decoration: none; font-size: 12px; background: #28a745; color: white; padding: 6px; border-radius: 3px; }
+        .download-links a:hover { background: #218838; }
+        .download-links a.sub-link { background: #6c757d; }
+        .download-links a.sub-link:hover { background: #5a6268; }
+        .loader { text-align: center; font-size: 18px; color: #666; margin: 50px 0; display: none; }
+        .error-banner { display: none; background: #fdecea; color: #b71c1c; border: 1px solid #f5c2c7; padding: 12px 15px; border-radius: 6px; margin-bottom: 15px; font-size: 14px; }
+        .empty-state { grid-column: 1 / -1; text-align: center; color: #777; padding: 30px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="header-left">
+                <button id="btn-voltar" disabled type="button">⬅ Voltar</button>
+                <h1 id="titulo-pasta">Carregando...</h1>
+            </div>
+            <div class="header-controls">
+                <select id="select-idioma" class="lang-select" aria-label="Idioma">
+                    <option value="T">Português (T)</option>
+                    <option value="E">English (E)</option>
+                    <option value="S">Español (S)</option>
+                    <option value="F">Français (F)</option>
+                    <option value="X">Deutsch (X)</option>
+                    <option value="I">Italiano (I)</option>
+                </select>
+                <input type="text" id="input-busca" class="search-box" placeholder="Filtrar itens nesta pasta...">
+            </div>
+        </div>
+        <div id="error-banner" class="error-banner" role="alert"></div>
+        <div id="loader" class="loader">Buscando arquivos... ⏳</div>
+        <div class="grid" id="grid-conteudo"></div>
+    </div>
+
+    <script>
+        let historico = [];
+        let chaveAtual = "";
+        let idiomaAtual = "T";
+
+        function urlSegura(url) {
+            if (!url) return "";
+            try {
+                const parsed = new URL(url, window.location.origin);
+                if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                    return parsed.href;
+                }
+            } catch (_) {
+                return "";
+            }
+            return "";
+        }
+
+        function atualizarUrlNavegador(pasta, idioma, pushState) {
+            const params = new URLSearchParams();
+            if (pasta) params.set("pasta", pasta);
+            if (idioma && idioma !== "T") params.set("idioma", idioma);
+            const qs = params.toString();
+            const novaUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+            if (pushState) {
+                window.history.pushState({ pasta, idioma }, "", novaUrl);
+            } else {
+                window.history.replaceState({ pasta, idioma }, "", novaUrl);
+            }
+        }
+
+        function mostrarErro(mensagem) {
+            const banner = document.getElementById("error-banner");
+            if (mensagem) {
+                banner.textContent = mensagem;
+                banner.style.display = "block";
+            } else {
+                banner.textContent = "";
+                banner.style.display = "none";
+            }
+        }
+
+        async function carregarPasta(chavePasta, idioma = idiomaAtual, options = { pushState: true }) {
+            const grid = document.getElementById("grid-conteudo");
+            const inputBusca = document.getElementById("input-busca");
+            const loader = document.getElementById("loader");
+
+            grid.replaceChildren();
+            inputBusca.value = "";
+            mostrarErro("");
+            loader.style.display = "block";
+
+            try {
+                const params = new URLSearchParams();
+                if (chavePasta) params.set("pasta", chavePasta);
+                if (idioma) params.set("idioma", idioma);
+
+                const response = await fetch(`/api/explorar?${params.toString()}`);
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.detail || `Erro HTTP ${response.status}`);
+                }
+
+                document.getElementById("titulo-pasta").textContent = data.diretorio_atual;
+                chaveAtual = data.chave_atual;
+                idiomaAtual = data.idioma;
+                document.getElementById("select-idioma").value = idiomaAtual;
+                document.getElementById("btn-voltar").disabled = historico.length === 0;
+
+                atualizarUrlNavegador(chaveAtual, idiomaAtual, options.pushState);
+                renderizarConteudo(data.conteudo);
+            } catch (error) {
+                mostrarErro(`Erro ao carregar os dados: ${error.message}`);
+            } finally {
+                loader.style.display = "none";
+            }
+        }
+
+        function criarMidiaCapa(urlImagem, fallbackEmoji) {
+            const safeImg = urlSegura(urlImagem);
+            if (safeImg) {
+                const img = document.createElement("img");
+                img.src = safeImg;
+                img.alt = "Capa";
+                img.loading = "lazy";
+                return img;
+            }
+            const icon = document.createElement("div");
+            icon.className = "icon-pasta";
+            icon.textContent = fallbackEmoji;
+            return icon;
+        }
+
+        function renderizarConteudo(conteudo) {
+            const grid = document.getElementById("grid-conteudo");
+            if (!conteudo || conteudo.length === 0) {
+                const vazio = document.createElement("div");
+                vazio.className = "empty-state";
+                vazio.textContent = "Nenhum item encontrado nesta pasta.";
+                grid.appendChild(vazio);
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+            conteudo.forEach((item) => {
+                const card = document.createElement("div");
+                card.className = "card";
+
+                if (item.tipo === "pasta") {
+                    card.addEventListener("click", () => {
+                        historico.push(chaveAtual);
+                        carregarPasta(item.chave, idiomaAtual, { pushState: true });
+                    });
+                    card.appendChild(criarMidiaCapa(item.imagem, "📁"));
+
+                    const title = document.createElement("p");
+                    title.className = "card-title";
+                    title.textContent = item.nome;
+                    card.appendChild(title);
+                } else if (item.tipo === "arquivo") {
+                    card.classList.add("file-card");
+                    card.appendChild(criarMidiaCapa(item.imagem, "🎵"));
+
+                    const title = document.createElement("p");
+                    title.className = "card-title";
+                    title.textContent = item.titulo;
+                    card.appendChild(title);
+
+                    const metaInfos = [];
+                    if (item.data_publicacao) metaInfos.push(`📅 ${item.data_publicacao}`);
+                    if (item.duracao) metaInfos.push(`⏱️ ${item.duracao}`);
+                    if (metaInfos.length > 0) {
+                        const meta = document.createElement("div");
+                        meta.className = "meta-info";
+                        meta.textContent = metaInfos.join("  •  ");
+                        card.appendChild(meta);
+                    }
+
+                    const linksDiv = document.createElement("div");
+                    linksDiv.className = "download-links";
+
+                    (item.downloads || []).forEach((dl) => {
+                        const safeDownload = urlSegura(dl.url_download);
+                        if (!safeDownload) return;
+                        const a = document.createElement("a");
+                        a.href = safeDownload;
+                        a.target = "_blank";
+                        a.rel = "noopener noreferrer";
+                        const resLabel = dl.resolucao ? `${dl.resolucao}p - ` : "";
+                        a.textContent = `Baixar ${String(dl.formato || "").toUpperCase()} (${resLabel}${dl.tamanho_mb} MB)`;
+                        linksDiv.appendChild(a);
+                    });
+
+                    (item.legendas || []).forEach((sub) => {
+                        const safeSub = urlSegura(sub.url);
+                        if (!safeSub) return;
+                        const a = document.createElement("a");
+                        a.href = safeSub;
+                        a.target = "_blank";
+                        a.rel = "noopener noreferrer";
+                        a.className = "sub-link";
+                        a.textContent = `Legenda (${String(sub.formato || "vtt").toUpperCase()})`;
+                        linksDiv.appendChild(a);
+                    });
+
+                    card.appendChild(linksDiv);
+                }
+
+                fragment.appendChild(card);
+            });
+
+            grid.appendChild(fragment);
+        }
+
+        function filtrarConteudo() {
+            const termo = document.getElementById("input-busca").value.toLowerCase();
+            const cards = document.querySelectorAll("#grid-conteudo .card");
+            cards.forEach((card) => {
+                const titulo = card.querySelector(".card-title")?.textContent.toLowerCase() || "";
+                card.style.display = titulo.includes(termo) ? "flex" : "none";
+            });
+        }
+
+        function voltar() {
+            if (historico.length > 0) {
+                const chaveAnterior = historico.pop();
+                carregarPasta(chaveAnterior, idiomaAtual, { pushState: true });
+            }
+        }
+
+        document.getElementById("btn-voltar").addEventListener("click", voltar);
+        document.getElementById("input-busca").addEventListener("input", filtrarConteudo);
+        document.getElementById("select-idioma").addEventListener("change", (event) => {
+            historico = [];
+            idiomaAtual = event.target.value;
+            carregarPasta("", idiomaAtual, { pushState: true });
+        });
+
+        window.addEventListener("popstate", (event) => {
+            const state = event.state || {};
+            idiomaAtual = state.idioma || "T";
+            carregarPasta(state.pasta || "", idiomaAtual, { pushState: false });
+        });
+
+        window.addEventListener("DOMContentLoaded", () => {
+            const params = new URLSearchParams(window.location.search);
+            const pastaInicial = params.get("pasta") || "";
+            idiomaAtual = params.get("idioma") || "T";
+            carregarPasta(pastaInicial, idiomaAtual, { pushState: false });
+        });
+    </script>
+</body>
+</html>
